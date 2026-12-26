@@ -1,5 +1,10 @@
 # XGBoost-Calibrated Volatility Surface and Exotic Barrier Option Pricer
 
+[![CI](https://github.com/trv39/vol-surface-barrier-pricer/actions/workflows/ci.yml/badge.svg)](https://github.com/trv39/vol-surface-barrier-pricer/actions/workflows/ci.yml)
+[![Live Dashboard](https://img.shields.io/badge/Live_Dashboard-GitHub_Pages-38bdf8)](https://trv39.github.io/vol-surface-barrier-pricer/)
+
+**Live Interactive Dashboard (zero-sleep):** https://trv39.github.io/vol-surface-barrier-pricer/
+
 A modular quantitative finance and machine learning project combining:
 
 1. **Implied Volatility Surface Modeling (2010 to 2023 SPY Options):** analytical Black-Scholes pricing, Greeks (Delta, Gamma, Vega, Theta), Brent IV inversion, strict chronological leak-free splits across `4.14M` cleaned liquid SPY contracts (`9.47M` raw), a 5-model benchmark (Flat ATM, Parametric SVI, Ridge Polynomial, XGBoost, LightGBM), static arbitrage verification, and bivariate spline smoothing.

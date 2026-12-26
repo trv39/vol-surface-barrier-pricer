@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Volatility Surface & Exotic Barrier Pricer | Interactive Quant Dashboard</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <script src="data/dashboard_data.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px 16px 56px;
+    }
+    .container { max-width: 1260px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+      gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 24px;
+    }
+    h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin-top: 4px; max-width: 780px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 12px; font-size: 0.78rem; color: var(--accent); font-weight: 600;
+    }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px; margin-bottom: 26px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-value { font-size: 1.55rem; font-weight: 700; margin-top: 4px; color: var(--text); }
+    .kpi-sub { font-size: 0.8rem; color: var(--green); margin-top: 2px; }
+    section {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; margin-bottom: 24px;
+    }
+    .section-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 16px;
+    }
+    h2 { font-size: 1.18rem; font-weight: 650; }
+    .section-desc { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    button.toggle-btn {
+      background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 12px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button.toggle-btn.active, button.toggle-btn:hover {
+      background: rgba(56, 189, 248, 0.16); color: var(--accent); border-color: var(--accent);
+    }
+    button.run-btn {
+      background: var(--accent); color: #082f49; border: none; border-radius: 8px;
+      padding: 9px 16px; font-size: 0.88rem; font-weight: 700; cursor: pointer; width: 100%;
+      margin-top: 8px;
+    }
+    button.run-btn:hover { filter: brightness(1.08); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+    .pricer-layout { display: grid; grid-template-columns: 320px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 900px) {
+      .pricer-layout { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .controls {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .ctrl-row { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl-label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); }
+    .ctrl-label strong { color: var(--text); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    select {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 8px; font-size: 0.84rem;
+    }
+    .mc-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .mc-stat {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .mc-stat .lbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .mc-stat .val { font-size: 1.15rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .chart-box { width: 100%; min-height: 360px; }
+    .chart-box-tall { width: 100%; min-height: 420px; }
+    footer {
+      color: var(--muted); font-size: 0.82rem; border-top: 1px solid var(--border);
+      padding-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>XGBoost Volatility Surface & Exotic Barrier Pricer</h1>
+      <p class="subtitle">
+        Zero-sleep interactive quant dashboard built on 4.14M cleaned SPY options (2010-2023), spline-smoothed Dupire local volatility, and browser-side Cholesky + Brownian-bridge Monte Carlo pricing.
+      </p>
+    </div>
+    <div class="badges">
+      <span class="badge" id="badge-date">SPY 2023-12-29</span>
+      <span class="badge">Zero-Sleep Static Web App</span>
+      <span class="badge">32 Passing Offline CI Tests</span>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">SPY Out-of-Sample IV RMSE</div>
+      <div class="kpi-value" id="kpi-rmse">0.01860</div>
+      <div class="kpi-sub">-70.7% vs Flat ATM | -47.1% vs SVI</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Static Arbitrage Violations</div>
+      <div class="kpi-value" id="kpi-arb">0 / 167</div>
+      <div class="kpi-sub">Down from 2 / 167 after spline smoothing</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Brownian-Bridge Bias Cut</div>
+      <div class="kpi-value" id="kpi-bb">-92.9%</div>
+      <div class="kpi-sub">1D Reiner-Rubinstein exact: 1.8243</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">C++17 OpenMP Speedup</div>
+      <div class="kpi-value" id="kpi-cpp">1.08M paths/s</div>
+      <div class="kpi-sub">946x vs Naive | 733k paths/s (Bridge)</div>
+    </div>
+  </div>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>1. Interactive SPY Volatility & Dupire Local-Vol Surface</h2>
+        <p class="section-desc">Rotate and zoom the 3D surface (2023-12-29, SPY spot $475.31) or inspect actual market IVs vs XGBoost, LightGBM, and Parametric SVI.</p>
+      </div>
+      <div class="btn-group" id="surface-toggles">
+        <button class="toggle-btn active" data-surface="smoothed_iv">Smoothed IV</button>
+        <button class="toggle-btn" data-surface="raw_iv">Raw XGBoost IV</button>
+        <button class="toggle-btn" data-surface="local_vol">Dupire Local Vol</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div id="chart-surface-3d" class="chart-box-tall"></div>
+      <div>
+        <div class="btn-group" id="smile-toggles" style="margin-bottom: 8px;"></div>
+        <div id="chart-smile" class="chart-box"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>2. Live Multi-Asset Knock-Out Basket Pricer (Browser Cholesky + Dupire Local Vol)</h2>
+        <p class="section-desc">Runs antithetic 3-asset Cholesky Monte Carlo directly in your browser using the exported calibrated SPY Dupire local-volatility grid (weights 40% / 35% / 25%).</p>
+      </div>
+    </div>
+    <div class="pricer-layout">
+      <div class="controls">
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Strike (% of Spot)</span><strong id="lbl-strike">100% ($475.31)</strong></div>
+          <input type="range" id="inp-strike" min="85" max="115" step="1" value="100" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Up-and-Out Barrier (% of Spot)</span><strong id="lbl-barrier">115% ($546.61)</strong></div>
+          <input type="range" id="inp-barrier" min="105" max="135" step="1" value="115" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Maturity (Years)</span><strong id="lbl-maturity">0.50y</strong></div>
+          <input type="range" id="inp-maturity" min="0.25" max="1.00" step="0.05" value="0.50" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Equicorrelation Regime</span><strong id="lbl-corr">0.55</strong></div>
+          <input type="range" id="inp-corr" min="0.10" max="0.90" step="0.05" value="0.55" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Parallel Local-Vol Shock</span><strong id="lbl-volshock">+0.00</strong></div>
+          <input type="range" id="inp-volshock" min="-0.04" max="0.15" step="0.01" value="0.00" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Barrier Monitoring</span></div>
+          <select id="inp-monitoring">
+            <option value="bb" selected>Brownian Bridge (Continuous)</option>
+            <option value="discrete">Discrete Time Steps (64 steps)</option>
+          </select>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Monte Carlo Paths (Antithetic)</span></div>
+          <select id="inp-paths">
+            <option value="4000">4,000 paths (instant)</option>
+            <option value="10000" selected>10,000 paths (~35ms)</option>
+            <option value="25000">25,000 paths (~90ms)</option>
+          </select>
+        </div>
+        <button class="run-btn" id="btn-run-mc">Run Live Simulation</button>
+      </div>
+      <div>
+        <div class="mc-stats">
+          <div class="mc-stat"><div class="lbl">Basket Barrier Price</div><div class="val" id="mc-price">--</div></div>
+          <div class="mc-stat"><div class="lbl">95% Confidence Int.</div><div class="val" id="mc-ci">--</div></div>
+          <div class="mc-stat"><div class="lbl">Knock-Out Rate</div><div class="val" id="mc-ko">--</div></div>
+          <div class="mc-stat"><div class="lbl">Browser Runtime</div><div class="val" id="mc-time">--</div></div>
+        </div>
+        <div class="grid-2">
+          <div id="chart-paths" class="chart-box"></div>
+          <div id="chart-payoff" class="chart-box"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>3. 5-Model Chronological Benchmark & Error Regimes (654,740 Test Contracts)</h2>
+        <p class="section-desc">Trained strictly chronologically on 2010-2020, validated on 2021-H1 2022, tested on H2 2022-2023 with lagged prior-day regime features.</p>
+      </div>
+      <div class="btn-group" id="breakdown-toggles">
+        <button class="toggle-btn active" data-bd="moneyness">By Moneyness</button>
+        <button class="toggle-btn" data-bd="maturity_dte">By Maturity</button>
+        <button class="toggle-btn" data-bd="regime">By Vol Regime</button>
+        <button class="toggle-btn" data-bd="importance">XGB Gain Share</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div id="chart-models" class="chart-box"></div>
+      <div id="chart-breakdown" class="chart-box"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>4. Monte Carlo Convergence, C++17 OpenMP Speedup & Stress Tests</h2>
+        <p class="section-desc">Measured on macOS Apple Silicon arm64 (3-asset SPY local-vol basket, 64 time steps) and validated against analytical Black-Scholes and Reiner-Rubinstein formulas.</p>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div id="chart-speedup" class="chart-box"></div>
+      <div id="chart-stress" class="chart-box"></div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Built with XGBoost, LightGBM, SciPy, NumPy, C++17 OpenMP (pybind11), and Plotly.js. Zero backend dependencies.</span>
+    <span>Static GitHub Pages build &middot; Never sleeps</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  const DATA = window.DASHBOARD_DATA;
+  if (!DATA) {
+    document.body.innerHTML = "<p style='padding:24px;color:#f87171'>Failed to load docs/data/dashboard_data.js. Run scripts/export_dashboard_data.py first.</p>";
+    return;
+  }
+
+  const PLOT_BG = "#111827";
+  const GRID_COL = "#1f2937";
+  const TEXT_COL = "#e2e8f0";
+  const BASE_LAYOUT = {
+    paper_bgcolor: PLOT_BG,
+    plot_bgcolor: PLOT_BG,
+    font: { color: TEXT_COL, family: "-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif", size: 12 },
+    margin: { l: 55, r: 24, t: 42, b: 48 },
+  };
+  const PLOT_CFG = { responsive: true, displayModeBar: false };
+
+  document.getElementById("badge-date").textContent = `SPY ${DATA.meta.quote_date} | Spot $${DATA.meta.spot.toFixed(2)}`;
+  document.getElementById("kpi-rmse").textContent = DATA.model_comparison.xgboost.test.rmse.toFixed(5);
+  document.getElementById("kpi-arb").textContent = `${DATA.surface.smoothed_arbitrage_violations} / ${DATA.surface.total_arbitrage_checks}`;
+  document.getElementById("kpi-bb").textContent = `-${DATA.barrier_validation_1d.bias_reduction_pct.toFixed(1)}%`;
+  if (DATA.throughput.cpp_discrete_pps) {
+    document.getElementById("kpi-cpp").textContent = `${(DATA.throughput.cpp_discrete_pps / 1e6).toFixed(2)}M paths/s`;
+  }
+
+  function renderSurface(mode) {
+    const titles = {
+      smoothed_iv: `SPY Smoothed Implied Vol (${DATA.meta.quote_date})`,
+      raw_iv: `SPY Raw XGBoost Implied Vol (${DATA.meta.quote_date})`,
+      local_vol: `Calibrated Dupire Local Volatility (${DATA.meta.quote_date})`,
+    };
+    const zGrid = DATA.surface[mode];
+    const trace = {
+      type: "surface",
+      x: DATA.surface.moneyness,
+      y: DATA.surface.maturities_days,
+      z: zGrid,
+      colorscale: mode === "local_vol" ? "Plasma" : "Viridis",
+      colorbar: { title: "Vol", thickness: 14, len: 0.7 },
+      hovertemplate: "K/S: %{x:.3f}<br>DTE: %{y}d<br>Vol: %{z:.4f}<extra></extra>",
+    };
+    Plotly.react("chart-surface-3d", [trace], {
+      ...BASE_LAYOUT,
+      title: { text: titles[mode], font: { size: 14 } },
+      margin: { l: 0, r: 0, t: 38, b: 0 },
+      scene: {
+        bgcolor: PLOT_BG,
+        xaxis: { title: "Moneyness (K/S)", gridcolor: GRID_COL, color: TEXT_COL },
+        yaxis: { title: "DTE (Days)", gridcolor: GRID_COL, color: TEXT_COL },
+        zaxis: { title: "Volatility", gridcolor: GRID_COL, color: TEXT_COL },
+        camera: { eye: { x: 1.55, y: -1.55, z: 0.85 } },
+      },
+    }, PLOT_CFG);
+  }
+
+  document.querySelectorAll("#surface-toggles button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#surface-toggles button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderSurface(btn.dataset.surface);
+    });
+  });
+  renderSurface("smoothed_iv");
+
+  const smileKeys = Object.keys(DATA.smile_slices_latest_date);
+  const smileBtnWrap = document.getElementById("smile-toggles");
+  smileKeys.forEach((k, idx) => {
+    const sl = DATA.smile_slices_latest_date[k];
+    const b = document.createElement("button");
+    b.className = "toggle-btn" + (idx === 0 ? " active" : "");
+    b.textContent = `${Math.round(sl.dte)}d Expiry`;
+    b.addEventListener("click", () => {
+      smileBtnWrap.querySelectorAll("button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      renderSmile(k);
+    });
+    smileBtnWrap.appendChild(b);
+  });
+
+  function renderSmile(key) {
+    const sl = DATA.smile_slices_latest_date[key];
+    const traces = [
+      { x: sl.moneyness, y: sl.actual_iv, mode: "markers", name: "Market IV", marker: { color: "#f8fafc", size: 6 } },
+      { x: sl.moneyness, y: sl.xgb_iv, mode: "lines", name: "XGBoost", line: { color: "#38bdf8", width: 2.5 } },
+      { x: sl.moneyness, y: sl.lgbm_iv, mode: "lines", name: "LightGBM", line: { color: "#34d399", width: 2, dash: "dash" } },
+      { x: sl.moneyness, y: sl.svi_iv, mode: "lines", name: "Parametric SVI", line: { color: "#f87171", width: 1.8, dash: "dot" } },
+    ];
+    Plotly.react("chart-smile", traces, {
+      ...BASE_LAYOUT,
+      title: { text: `Actual vs Predicted SPY Smile (${DATA.meta.quote_date}, ${Math.round(sl.dte)}d)`, font: { size: 13.5 } },
+      xaxis: { title: "Moneyness (K / S)", gridcolor: GRID_COL },
+      yaxis: { title: "Implied Volatility", gridcolor: GRID_COL },
+      legend: { orientation: "h", y: -0.22 },
+    }, PLOT_CFG);
+  }
+  if (smileKeys.length > 0) renderSmile(smileKeys[0]);
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function interp1d(x, xs, ys) {
+    const n = xs.length;
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (xs[mid] <= x) lo = mid; else hi = mid;
+    }
+    const w = (x - xs[lo]) / (xs[hi] - xs[lo]);
+    return ys[lo] + w * (ys[hi] - ys[lo]);
+  }
+
+  function cholesky3(rho) {
+    const c = [[1.0, rho, rho], [rho, 1.0, rho], [rho, rho, 1.0]];
+    const L = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j <= i; j++) {
+        let sum = 0;
+        for (let k = 0; k < j; k++) sum += L[i][k] * L[j][k];
+        L[i][j] = i === j ? Math.sqrt(Math.max(c[i][i] - sum, 1e-12)) : (c[i][j] - sum) / L[j][j];
+      }
+    }
+    return L;
+  }
+
+  function runBrowserMC() {
+    const spot = DATA.meta.spot;
+    const rate = DATA.meta.rate;
+    const divY = DATA.meta.dividend_yield;
+    const strikePct = parseFloat(document.getElementById("inp-strike").value);
+    const barrierPct = parseFloat(document.getElementById("inp-barrier").value);
+    const maturity = parseFloat(document.getElementById("inp-maturity").value);
+    const rho = parseFloat(document.getElementById("inp-corr").value);
+    const volShock = parseFloat(document.getElementById("inp-volshock").value);
+    const useBB = document.getElementById("inp-monitoring").value === "bb";
+    const nPaths = parseInt(document.getElementById("inp-paths").value, 10);
+
+    const strike = spot * (strikePct / 100.0);
+    const barrier = spot * (barrierPct / 100.0);
+    const weights = [0.40, 0.35, 0.25];
+    const nSteps = 64;
+    const dt = maturity / nSteps;
+    const sqrtDt = Math.sqrt(dt);
+    const disc = Math.exp(-rate * maturity);
+    const L = cholesky3(rho);
+
+    const strikesGrid = DATA.surface.strikes;
+    const matsGrid = DATA.surface.maturities;
+    const lvGrid = DATA.surface.local_vol;
+    const nK = strikesGrid.length;
+    const nT = matsGrid.length;
+    const stepSlices = new Array(nSteps);
+    for (let step = 0; step < nSteps; step++) {
+      const tCur = Math.min(Math.max(step * dt, matsGrid[0]), matsGrid[nT - 1]);
+      let ti = 0;
+      while (ti < nT - 2 && matsGrid[ti + 1] <= tCur) ti++;
+      const wt = matsGrid[ti + 1] > matsGrid[ti] ? (tCur - matsGrid[ti]) / (matsGrid[ti + 1] - matsGrid[ti]) : 0;
+      const row = new Float64Array(nK);
+      for (let k = 0; k < nK; k++) {
+        row[k] = Math.min(1.5, Math.max(0.05, (1 - wt) * lvGrid[ti][k] + wt * lvGrid[ti + 1][k] + volShock));
+      }
+      stepSlices[step] = row;
+    }
+
+    const t0 = performance.now();
+    const half = Math.ceil(nPaths / 2);
+    const actualPaths = half * 2;
+    const rng = mulberry32(42);
+    let hasSpare = false, spare = 0;
+    function nextNormal() {
+      if (hasSpare) { hasSpare = false; return spare; }
+      let u = 0, v = 0, s2 = 0;
+      do { u = 2 * rng() - 1; v = 2 * rng() - 1; s2 = u * u + v * v; } while (s2 >= 1 || s2 === 0);
+      const m = Math.sqrt(-2 * Math.log(s2) / s2);
+      spare = v * m; hasSpare = true;
+      return u * m;
+    }
+
+    let sumPay = 0, sumPaySq = 0, sumKo = 0;
+    const samplePaths = [];
+    const samplePayoffs = [];
+    const nPlotPaths = 30;
+    const initKo = spot >= barrier;
+
+    for (let p = 0; p < half; p++) {
+      let sp0 = spot, sp1 = spot, sp2 = spot;
+      let sn0 = spot, sn1 = spot, sn2 = spot;
+      let aliveP = initKo ? 0.0 : 1.0;
+      let aliveN = initKo ? 0.0 : 1.0;
+      let bPrevP = spot, bPrevN = spot;
+      const recordPath = p < nPlotPaths;
+      const traceY = recordPath ? new Float64Array(nSteps + 1) : null;
+      if (recordPath) traceY[0] = spot;
+
+      for (let step = 0; step < nSteps; step++) {
+        const z0 = nextNormal(), z1 = nextNormal(), z2 = nextNormal();
+        const dw0 = L[0][0] * z0 * sqrtDt;
+        const dw1 = (L[1][0] * z0 + L[1][1] * z1) * sqrtDt;
+        const dw2 = (L[2][0] * z0 + L[2][1] * z1 + L[2][2] * z2) * sqrtDt;
+        const rowT = stepSlices[step];
+
+        const p0Prev = sp0, p1Prev = sp1, p2Prev = sp2;
+        const sgP0 = interp1d(sp0, strikesGrid, rowT);
+        const sgP1 = interp1d(sp1, strikesGrid, rowT);
+        const sgP2 = interp1d(sp2, strikesGrid, rowT);
+        sp0 *= Math.exp((rate - divY - 0.5 * sgP0 * sgP0) * dt + sgP0 * dw0);
+        sp1 *= Math.exp((rate - divY - 0.5 * sgP1 * sgP1) * dt + sgP1 * dw1);
+        sp2 *= Math.exp((rate - divY - 0.5 * sgP2 * sgP2) * dt + sgP2 * dw2);
+        const bCurP = weights[0] * sp0 + weights[1] * sp1 + weights[2] * sp2;
+
+        if (bCurP >= barrier) {
+          aliveP = 0.0;
+        } else if (useBB && aliveP > 0.0 && bPrevP < barrier) {
+          const invB = 1.0 / bPrevP;
+          const u0 = p0Prev * sgP0 * weights[0] * invB;
+          const u1 = p1Prev * sgP1 * weights[1] * invB;
+          const u2 = p2Prev * sgP2 * weights[2] * invB;
+          const v0 = u0 * L[0][0] + u1 * L[1][0] + u2 * L[2][0];
+          const v1 = u1 * L[1][1] + u2 * L[2][1];
+          const v2 = u2 * L[2][2];
+          const varDt = Math.max((v0 * v0 + v1 * v1 + v2 * v2) * dt, 1e-16);
+          const pHit = Math.exp(-2.0 * Math.log(barrier / bPrevP) * Math.log(barrier / bCurP) / varDt);
+          aliveP *= Math.min(1.0, Math.max(0.0, 1.0 - pHit));
+        }
+        bPrevP = bCurP;
+        if (recordPath) traceY[step + 1] = bCurP;
+
+        const n0Prev = sn0, n1Prev = sn1, n2Prev = sn2;
+        const sgN0 = interp1d(sn0, strikesGrid, rowT);
+        const sgN1 = interp1d(sn1, strikesGrid, rowT);
+        const sgN2 = interp1d(sn2, strikesGrid, rowT);
+        sn0 *= Math.exp((rate - divY - 0.5 * sgN0 * sgN0) * dt - sgN0 * dw0);
+        sn1 *= Math.exp((rate - divY - 0.5 * sgN1 * sgN1) * dt - sgN1 * dw1);
+        sn2 *= Math.exp((rate - divY - 0.5 * sgN2 * sgN2) * dt - sgN2 * dw2);
+        const bCurN = weights[0] * sn0 + weights[1] * sn1 + weights[2] * sn2;
+
+        if (bCurN >= barrier) {
+          aliveN = 0.0;
+        } else if (useBB && aliveN > 0.0 && bPrevN < barrier) {
+          const invB = 1.0 / bPrevN;
+          const u0 = n0Prev * sgN0 * weights[0] * invB;
+          const u1 = n1Prev * sgN1 * weights[1] * invB;
+          const u2 = n2Prev * sgN2 * weights[2] * invB;
+          const v0 = u0 * L[0][0] + u1 * L[1][0] + u2 * L[2][0];
+          const v1 = u1 * L[1][1] + u2 * L[2][1];
+          const v2 = u2 * L[2][2];
+          const varDt = Math.max((v0 * v0 + v1 * v1 + v2 * v2) * dt, 1e-16);
+          const pHit = Math.exp(-2.0 * Math.log(barrier / bPrevN) * Math.log(barrier / bCurN) / varDt);
+          aliveN *= Math.min(1.0, Math.max(0.0, 1.0 - pHit));
+        }
+        bPrevN = bCurN;
+      }
+
+      const payP = disc * aliveP * Math.max(bPrevP - strike, 0.0);
+      const payN = disc * aliveN * Math.max(bPrevN - strike, 0.0);
+      const paired = 0.5 * (payP + payN);
+      sumPay += paired;
+      sumPaySq += paired * paired;
+      sumKo += (1.0 - aliveP) + (1.0 - aliveN);
+
+      if (recordPath) samplePaths.push({ y: Array.from(traceY), ko: aliveP < 0.5 });
+      if (p < 2000) {
+        samplePayoffs.push(payP);
+        samplePayoffs.push(payN);
+      }
+    }
+
+    const elapsedMs = performance.now() - t0;
+    const mean = sumPay / half;
+    const variance = Math.max(0.0, (sumPaySq - half * mean * mean) / (half - 1));
+    const se = Math.sqrt(variance / half);
+    const koRate = sumKo / actualPaths;
+    const pps = actualPaths / Math.max(elapsedMs / 1000, 1e-6);
+
+    document.getElementById("mc-price").textContent = `$${mean.toFixed(2)}`;
+    document.getElementById("mc-ci").textContent = `±$${(1.96 * se).toFixed(2)} (SE ${se.toFixed(3)})`;
+    document.getElementById("mc-ko").textContent = `${(koRate * 100).toFixed(2)}%`;
+    document.getElementById("mc-time").textContent = `${elapsedMs.toFixed(0)} ms (${Math.round(pps / 1000)}k/s)`;
+
+    const tAxis = Array.from({ length: nSteps + 1 }, (_, i) => +(i * dt).toFixed(4));
+    const pathTraces = samplePaths.map((sp, i) => ({
+      x: tAxis,
+      y: sp.y,
+      mode: "lines",
+      line: { color: sp.ko ? "rgba(248, 113, 113, 0.55)" : "rgba(52, 211, 153, 0.55)", width: 1.3 },
+      showlegend: i === 0,
+      name: sp.ko ? "Knocked Out" : "Survived",
+      hoverinfo: "skip",
+    }));
+    pathTraces.push({
+      x: [0, maturity], y: [barrier, barrier], mode: "lines", name: `Barrier ($${barrier.toFixed(1)})`,
+      line: { color: "#f87171", width: 2, dash: "dash" },
+    });
+    pathTraces.push({
+      x: [0, maturity], y: [strike, strike], mode: "lines", name: `Strike ($${strike.toFixed(1)})`,
+      line: { color: "#fbbf24", width: 1.6, dash: "dot" },
+    });
+    Plotly.react("chart-paths", pathTraces, {
+      ...BASE_LAYOUT,
+      title: { text: "Sample Simulated 3-Asset Basket Paths (30 Paths)", font: { size: 13 } },
+      xaxis: { title: "Time (Years)", gridcolor: GRID_COL },
+      yaxis: { title: "Basket Level ($)", gridcolor: GRID_COL },
+      legend: { orientation: "h", y: -0.22 },
+    }, PLOT_CFG);
+
+    const positivePayoffs = samplePayoffs.filter((v) => v > 0);
+    Plotly.react("chart-payoff", [{
+      type: "histogram",
+      x: positivePayoffs.length > 0 ? positivePayoffs : [0],
+      nbinsx: 32,
+      marker: { color: "#38bdf8", line: { color: "#0b1120", width: 0.6 } },
+    }], {
+      ...BASE_LAYOUT,
+      title: { text: `Discounted Positive Payoff Distribution (${((positivePayoffs.length / samplePayoffs.length) * 100).toFixed(1)}% ITM & Alive)`, font: { size: 13 } },
+      xaxis: { title: "Discounted Payoff ($)", gridcolor: GRID_COL },
+      yaxis: { title: "Frequency (sample of 4k paths)", gridcolor: GRID_COL },
+    }, PLOT_CFG);
+  }
+
+  function updateLabels() {
+    const spot = DATA.meta.spot;
+    const sp = parseFloat(document.getElementById("inp-strike").value);
+    const bp = parseFloat(document.getElementById("inp-barrier").value);
+    const mat = parseFloat(document.getElementById("inp-maturity").value);
+    const rho = parseFloat(document.getElementById("inp-corr").value);
+    const vs = parseFloat(document.getElementById("inp-volshock").value);
+    document.getElementById("lbl-strike").textContent = `${sp}% ($${(spot * sp / 100).toFixed(2)})`;
+    document.getElementById("lbl-barrier").textContent = `${bp}% ($${(spot * bp / 100).toFixed(2)})`;
+    document.getElementById("lbl-maturity").textContent = `${mat.toFixed(2)}y`;
+    document.getElementById("lbl-corr").textContent = rho.toFixed(2);
+    document.getElementById("lbl-volshock").textContent = `${vs >= 0 ? "+" : ""}${vs.toFixed(2)}`;
+  }
+
+  ["inp-strike", "inp-barrier", "inp-maturity", "inp-corr", "inp-volshock"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", updateLabels);
+  });
+  ["inp-strike", "inp-barrier", "inp-maturity", "inp-corr", "inp-volshock", "inp-monitoring", "inp-paths"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", runBrowserMC);
+  });
+  document.getElementById("btn-run-mc").addEventListener("click", runBrowserMC);
+  updateLabels();
+  runBrowserMC();
+
+  const modelOrder = ["flat_atm_baseline", "parametric_svi", "ridge_poly", "xgboost", "lightgbm"];
+  const modelLabels = ["Flat ATM", "Parametric SVI", "Ridge Poly", "XGBoost", "LightGBM"];
+  Plotly.react("chart-models", [
+    {
+      type: "bar", name: "Test RMSE", x: modelLabels,
+      y: modelOrder.map((k) => DATA.model_comparison[k].test.rmse),
+      marker: { color: "#38bdf8" },
+      text: modelOrder.map((k) => DATA.model_comparison[k].test.rmse.toFixed(4)),
+      textposition: "outside",
+    },
+    {
+      type: "bar", name: "Test MAE", x: modelLabels,
+      y: modelOrder.map((k) => DATA.model_comparison[k].test.mae),
+      marker: { color: "#fbbf24" },
+    },
+  ], {
+    ...BASE_LAYOUT,
+    barmode: "group",
+    title: { text: "Out-of-Sample SPY Test Error (2022-07 to 2023-12)", font: { size: 13.5 } },
+    yaxis: { title: "Implied Volatility Error", gridcolor: GRID_COL, range: [0, 0.072] },
+    legend: { orientation: "h", y: -0.2 },
+  }, PLOT_CFG);
+
+  function renderBreakdown(mode) {
+    let xVals, yVals, title, xTitle, color;
+    if (mode === "importance") {
+      const entries = Object.entries(DATA.xgb_gain_importance_share);
+      yVals = entries.map((e) => e[0]);
+      xVals = entries.map((e) => e[1] * 100);
+      title = "XGBoost Gain Feature Importance Share (%)";
+      xTitle = "Gain Share (%)";
+      color = "#a78bfa";
+    } else {
+      const obj = DATA.error_breakdown_test[mode];
+      yVals = Object.keys(obj);
+      xVals = Object.values(obj).map((v) => v.rmse);
+      const labelMap = { moneyness: "Moneyness (K/S)", maturity_dte: "Maturity (DTE)", regime: "Volatility Regime" };
+      title = `XGBoost Test RMSE by ${labelMap[mode]}`;
+      xTitle = "Test RMSE (IV units)";
+      color = mode === "regime" ? ["#f87171", "#34d399"] : "#34d399";
+    }
+    Plotly.react("chart-breakdown", [{
+      type: "bar", orientation: "h", x: xVals, y: yVals,
+      marker: { color: color },
+      text: xVals.map((v) => mode === "importance" ? `${v.toFixed(1)}%` : v.toFixed(4)),
+      textposition: "outside",
+    }], {
+      ...BASE_LAYOUT,
+      margin: { l: 115, r: 44, t: 42, b: 48 },
+      title: { text: title, font: { size: 13.5 } },
+      xaxis: { title: xTitle, gridcolor: GRID_COL, range: [0, Math.max(...xVals) * 1.2] },
+      yaxis: { autorange: "reversed" },
+    }, PLOT_CFG);
+  }
+
+  document.querySelectorAll("#breakdown-toggles button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#breakdown-toggles button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderBreakdown(btn.dataset.bd);
+    });
+  });
+  renderBreakdown("moneyness");
+
+  const tp = DATA.throughput;
+  const engLabels = ["Naive Python", "NumPy (Bridge)", "NumPy (Discrete)"];
+  const engVals = [tp.naive_discrete_pps, tp.numpy_bb_pps, tp.numpy_discrete_pps];
+  const engCols = ["#64748b", "#fbbf24", "#f59e0b"];
+  if (tp.cpp_bb_pps) { engLabels.push("C++17 (Bridge)"); engVals.push(tp.cpp_bb_pps); engCols.push("#34d399"); }
+  if (tp.cpp_discrete_pps) { engLabels.push("C++17 (Discrete)"); engVals.push(tp.cpp_discrete_pps); engCols.push("#38bdf8"); }
+  Plotly.react("chart-speedup", [{
+    type: "bar", x: engLabels, y: engVals, marker: { color: engCols },
+    text: engVals.map((v) => v >= 1e6 ? `${(v / 1e6).toFixed(2)}M/s` : `${(v / 1e3).toFixed(1)}k/s`),
+    textposition: "outside",
+  }], {
+    ...BASE_LAYOUT,
+    title: { text: "3-Asset SPY Barrier Pricer Throughput (macOS arm64, log scale)", font: { size: 13.5 } },
+    yaxis: { type: "log", title: "Paths / Second (log)", gridcolor: GRID_COL, range: [2.5, 6.6] },
+  }, PLOT_CFG);
+
+  const st = DATA.stress_tests;
+  Plotly.react("chart-stress", [
+    {
+      type: "bar", name: "Price ($)",
+      x: st.map((r) => r.scenario.replace(/_/g, " ")),
+      y: st.map((r) => r.price),
+      marker: { color: "#38bdf8" },
+    },
+    {
+      type: "scatter", mode: "lines+markers", name: "Knock-Out (%)", yaxis: "y2",
+      x: st.map((r) => r.scenario.replace(/_/g, " ")),
+      y: st.map((r) => +(r.knockout_rate * 100).toFixed(2)),
+      line: { color: "#f87171", width: 2.2 }, marker: { size: 7 },
+    },
+  ], {
+    ...BASE_LAYOUT,
+    margin: { l: 55, r: 55, t: 42, b: 78 },
+    title: { text: "SPY 3-Asset Basket Stress Tests (Price vs Knock-Out %)", font: { size: 13.5 } },
+    xaxis: { tickangle: -20, gridcolor: GRID_COL },
+    yaxis: { title: "Option Price ($)", gridcolor: GRID_COL },
+    yaxis2: { title: "Knock-Out (%)", overlaying: "y", side: "right", showgrid: false },
+    legend: { orientation: "h", y: -0.32 },
+  }, PLOT_CFG);
+})();
+</script>
+</body>
+</html>
