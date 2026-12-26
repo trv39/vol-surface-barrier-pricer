@@ -68,6 +68,8 @@ class MCResult:
     runtime_sec: float
     empirical_corr: np.ndarray | None = None
     max_corr_error: float | None = None
+    driver_corr: np.ndarray | None = None
+    max_driver_corr_error: float | None = None
 
 
 def cholesky_factor(corr_matrix: np.ndarray) -> np.ndarray:
@@ -101,7 +103,7 @@ def _resolve_vol_callables(
 
 def _basket_payoff(
     basket_terminal: np.ndarray,
-    knocked_out: np.ndarray,
+    alive_prob: np.ndarray,
     strike: float,
     option_type: str,
 ) -> np.ndarray:
@@ -109,7 +111,18 @@ def _basket_payoff(
         intrinsic = np.maximum(basket_terminal - strike, 0.0)
     else:
         intrinsic = np.maximum(strike - basket_terminal, 0.0)
-    return np.where(knocked_out, 0.0, intrinsic)
+    return alive_prob * intrinsic
+
+
+def _corr_from_sums(
+    sum_x: np.ndarray, sum_xx: np.ndarray, count: int, target_corr: np.ndarray
+) -> tuple[np.ndarray, float]:
+    mean_x = sum_x / float(count)
+    cov = (sum_xx / float(count)) - np.outer(mean_x, mean_x)
+    std = np.sqrt(np.maximum(np.diag(cov), 1e-16))
+    corr = cov / np.outer(std, std)
+    np.fill_diagonal(corr, 1.0)
+    return corr, float(np.max(np.abs(corr - target_corr)))
 
 
 def price_basket_barrier_mc(
@@ -120,8 +133,13 @@ def price_basket_barrier_mc(
     antithetic: bool = True,
     seed: int = 42,
     track_correlation: bool = True,
+    brownian_bridge: bool = False,
 ) -> MCResult:
-    """Price a multi-asset knock-out basket option using vectorized local-vol Monte Carlo."""
+    """Price a multi-asset knock-out basket option using vectorized local-vol Monte Carlo.
+
+    When brownian_bridge=True, applies conditional Brownian-bridge survival probability weighting
+    between discrete steps to reduce discrete barrier monitoring bias.
+    """
     if n_paths < 2 or n_steps < 1:
         raise ValueError("n_paths must be >= 2 and n_steps must be >= 1.")
 
@@ -142,20 +160,23 @@ def price_basket_barrier_mc(
         actual_paths = n_paths
 
     spots = np.broadcast_to(spec.spots[None, :], (actual_paths, n_assets)).copy()
-    knocked_out = np.zeros(actual_paths, dtype=bool)
+    alive_prob = np.ones(actual_paths, dtype=float)
 
     check_up = spec.barrier_level is not None and spec.barrier_type == "up-and-out"
     check_down = spec.barrier_level is not None and spec.barrier_type == "down-and-out"
+    has_barrier = check_up or check_down
+    barrier = float(spec.barrier_level) if has_barrier else 0.0
 
-    if check_up or check_down:
+    basket_prev = spots @ spec.weights if has_barrier else None
+    if has_barrier:
         init_basket = float(np.dot(spec.spots, spec.weights))
-        if (check_up and init_basket >= spec.barrier_level) or (
-            check_down and init_basket <= spec.barrier_level
-        ):
-            knocked_out[:] = True
+        if (check_up and init_basket >= barrier) or (check_down and init_basket <= barrier):
+            alive_prob[:] = 0.0
 
     sum_r = np.zeros(n_assets, dtype=float)
     sum_rr = np.zeros((n_assets, n_assets), dtype=float)
+    sum_dw = np.zeros(n_assets, dtype=float)
+    sum_dwdw = np.zeros((n_assets, n_assets), dtype=float)
     corr_count = 0
 
     for step in range(n_steps):
@@ -164,29 +185,64 @@ def price_basket_barrier_mc(
         z = np.vstack((z_base, -z_base)) if antithetic else z_base
         dw = (z @ chol.T) * sqrt_dt
 
-        log_rets = np.empty_like(spots)
+        s_prev = spots.copy() if (brownian_bridge and has_barrier) else None
+        sigs = np.empty_like(spots) if (brownian_bridge and has_barrier) else None
+        log_rets = np.empty_like(spots) if (track_correlation and n_assets > 1) else None
+
         for a in range(n_assets):
             sig = np.asarray(vol_fns[a](spots[:, a], t_cur), dtype=float)
+            if sigs is not None:
+                sigs[:, a] = sig
             drift = (spec.rate - spec.dividend_yields[a] - 0.5 * sig * sig) * dt
             lr = drift + sig * dw[:, a]
-            log_rets[:, a] = lr
+            if log_rets is not None:
+                log_rets[:, a] = lr
             spots[:, a] *= np.exp(lr)
 
-        if track_correlation and n_assets > 1:
+        if track_correlation and n_assets > 1 and log_rets is not None:
             sum_r += np.sum(log_rets, axis=0)
             sum_rr += log_rets.T @ log_rets
+            sum_dw += np.sum(dw, axis=0)
+            sum_dwdw += dw.T @ dw
             corr_count += actual_paths
 
-        if check_up or check_down:
-            basket = spots @ spec.weights
+        if has_barrier:
+            basket_cur = spots @ spec.weights
             if check_up:
-                knocked_out |= basket >= spec.barrier_level
+                alive_prob[basket_cur >= barrier] = 0.0
+                if brownian_bridge and basket_prev is not None and s_prev is not None and sigs is not None:
+                    ok = (alive_prob > 0.0) & (basket_prev < barrier) & (basket_cur < barrier)
+                    if np.any(ok):
+                        u = (s_prev[ok] * sigs[ok] * spec.weights[None, :]) / basket_prev[ok, None]
+                        u_chol = u @ chol
+                        var_dt = np.maximum(np.sum(u_chol * u_chol, axis=1) * dt, 1e-16)
+                        p_hit = np.exp(
+                            -2.0
+                            * np.log(barrier / basket_prev[ok])
+                            * np.log(barrier / basket_cur[ok])
+                            / var_dt
+                        )
+                        alive_prob[ok] *= np.clip(1.0 - p_hit, 0.0, 1.0)
             elif check_down:
-                knocked_out |= basket <= spec.barrier_level
+                alive_prob[basket_cur <= barrier] = 0.0
+                if brownian_bridge and basket_prev is not None and s_prev is not None and sigs is not None:
+                    ok = (alive_prob > 0.0) & (basket_prev > barrier) & (basket_cur > barrier)
+                    if np.any(ok):
+                        u = (s_prev[ok] * sigs[ok] * spec.weights[None, :]) / basket_prev[ok, None]
+                        u_chol = u @ chol
+                        var_dt = np.maximum(np.sum(u_chol * u_chol, axis=1) * dt, 1e-16)
+                        p_hit = np.exp(
+                            -2.0
+                            * np.log(basket_prev[ok] / barrier)
+                            * np.log(basket_cur[ok] / barrier)
+                            / var_dt
+                        )
+                        alive_prob[ok] *= np.clip(1.0 - p_hit, 0.0, 1.0)
+            basket_prev = basket_cur
 
     basket_terminal = spots @ spec.weights
     disc = float(np.exp(-spec.rate * spec.maturity))
-    disc_payoffs = disc * _basket_payoff(basket_terminal, knocked_out, spec.strike, spec.option_type)
+    disc_payoffs = disc * _basket_payoff(basket_terminal, alive_prob, spec.strike, spec.option_type)
 
     if antithetic:
         paired = 0.5 * (disc_payoffs[:half_paths] + disc_payoffs[half_paths:])
@@ -198,13 +254,11 @@ def price_basket_barrier_mc(
 
     empirical_corr = None
     max_corr_error = None
+    driver_corr = None
+    max_driver_corr_error = None
     if track_correlation and n_assets > 1 and corr_count > 1:
-        mean_r = sum_r / float(corr_count)
-        cov = (sum_rr / float(corr_count)) - np.outer(mean_r, mean_r)
-        std = np.sqrt(np.maximum(np.diag(cov), 1e-16))
-        empirical_corr = cov / np.outer(std, std)
-        np.fill_diagonal(empirical_corr, 1.0)
-        max_corr_error = float(np.max(np.abs(empirical_corr - spec.corr_matrix)))
+        empirical_corr, max_corr_error = _corr_from_sums(sum_r, sum_rr, corr_count, spec.corr_matrix)
+        driver_corr, max_driver_corr_error = _corr_from_sums(sum_dw, sum_dwdw, corr_count, spec.corr_matrix)
 
     runtime_sec = time.perf_counter() - t0
     return MCResult(
@@ -212,12 +266,14 @@ def price_basket_barrier_mc(
         std_error=std_error,
         ci_low=price - 1.96 * std_error,
         ci_high=price + 1.96 * std_error,
-        knockout_rate=float(np.mean(knocked_out)),
+        knockout_rate=float(1.0 - np.mean(alive_prob)),
         n_paths=actual_paths,
         n_steps=n_steps,
         runtime_sec=runtime_sec,
         empirical_corr=empirical_corr,
         max_corr_error=max_corr_error,
+        driver_corr=driver_corr,
+        max_driver_corr_error=max_driver_corr_error,
     )
 
 

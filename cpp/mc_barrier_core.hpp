@@ -92,6 +92,28 @@ inline double interp_1d(double x, const double* xs, const double* ys, int n) {
     return ys[lo] + w * (ys[hi] - ys[lo]);
 }
 
+inline double basket_step_var_dt(
+    const double* s_prev,
+    const double* sigs,
+    const double* weights,
+    const double* chol_row_major,
+    int n_assets,
+    double basket_prev,
+    double dt
+) {
+    double var_sum = 0.0;
+    const double inv_b = 1.0 / std::max(basket_prev, 1e-16);
+    for (int j = 0; j < n_assets; ++j) {
+        double v_j = 0.0;
+        for (int a = j; a < n_assets; ++a) {
+            const double u_a = s_prev[a] * sigs[a] * weights[a] * inv_b;
+            v_j += u_a * chol_row_major[static_cast<size_t>(a) * n_assets + j];
+        }
+        var_sum += v_j * v_j;
+    }
+    return std::max(var_sum * dt, 1e-16);
+}
+
 inline MCOutput price_basket_barrier_cpp_core(
     const double* spots_init,
     const double* weights,
@@ -112,7 +134,8 @@ inline MCOutput price_basket_barrier_cpp_core(
     int n_paths,
     int n_steps,
     bool antithetic,
-    uint64_t seed
+    uint64_t seed,
+    bool brownian_bridge = false
 ) {
     const int half_paths = antithetic ? ((n_paths + 1) / 2) : n_paths;
     const int actual_paths = antithetic ? (half_paths * 2) : n_paths;
@@ -154,12 +177,16 @@ inline MCOutput price_basket_barrier_cpp_core(
 
     double sum_payoff = 0.0;
     double sum_payoff_sq = 0.0;
-    long long ko_count = 0;
+    double sum_ko_prob = 0.0;
 
-    #pragma omp parallel reduction(+:sum_payoff, sum_payoff_sq, ko_count)
+    #pragma omp parallel reduction(+:sum_payoff, sum_payoff_sq, sum_ko_prob)
     {
         std::vector<double> s_pos(n_assets);
         std::vector<double> s_neg(n_assets);
+        std::vector<double> s_prev_pos(n_assets);
+        std::vector<double> s_prev_neg(n_assets);
+        std::vector<double> sig_pos(n_assets);
+        std::vector<double> sig_neg(n_assets);
         std::vector<double> z(n_assets);
         std::vector<double> dw(n_assets);
 
@@ -175,8 +202,10 @@ inline MCOutput price_basket_barrier_cpp_core(
                     s_neg[a] = spots_init[a];
                 }
             }
-            bool ko_pos = init_ko;
-            bool ko_neg = init_ko;
+            double alive_pos = init_ko ? 0.0 : 1.0;
+            double alive_neg = init_ko ? 0.0 : 1.0;
+            double b_prev_pos = init_basket;
+            double b_prev_neg = init_basket;
 
             for (int step = 0; step < n_steps; ++step) {
                 for (int a = 0; a < n_assets; ++a) {
@@ -197,48 +226,86 @@ inline MCOutput price_basket_barrier_cpp_core(
 
                 for (int a = 0; a < n_assets; ++a) {
                     const double* row_t = lv_step_slices.data() + step_offset + static_cast<size_t>(a) * n_strikes;
-                    const double sig_p = interp_1d(s_pos[a], strikes, row_t, n_strikes);
-                    const double drift_p = (rate - div_yields[a] - 0.5 * sig_p * sig_p) * dt;
-                    s_pos[a] *= std::exp(drift_p + sig_p * dw[a]);
+                    s_prev_pos[a] = s_pos[a];
+                    const double sp = interp_1d(s_pos[a], strikes, row_t, n_strikes);
+                    sig_pos[a] = sp;
+                    const double drift_p = (rate - div_yields[a] - 0.5 * sp * sp) * dt;
+                    s_pos[a] *= std::exp(drift_p + sp * dw[a]);
                     basket_pos += s_pos[a] * weights[a];
 
                     if (antithetic) {
-                        const double sig_n = interp_1d(s_neg[a], strikes, row_t, n_strikes);
-                        const double drift_n = (rate - div_yields[a] - 0.5 * sig_n * sig_n) * dt;
-                        s_neg[a] *= std::exp(drift_n - sig_n * dw[a]);
+                        s_prev_neg[a] = s_neg[a];
+                        const double sn = interp_1d(s_neg[a], strikes, row_t, n_strikes);
+                        sig_neg[a] = sn;
+                        const double drift_n = (rate - div_yields[a] - 0.5 * sn * sn) * dt;
+                        s_neg[a] *= std::exp(drift_n - sn * dw[a]);
                         basket_neg += s_neg[a] * weights[a];
                     }
                 }
 
                 if (barrier_type == 1) {
-                    if (basket_pos >= barrier_level) ko_pos = true;
-                    if (antithetic && basket_neg >= barrier_level) ko_neg = true;
+                    if (basket_pos >= barrier_level) {
+                        alive_pos = 0.0;
+                    } else if (brownian_bridge && alive_pos > 0.0 && b_prev_pos < barrier_level) {
+                        const double v_dt = basket_step_var_dt(
+                            s_prev_pos.data(), sig_pos.data(), weights, chol_row_major, n_assets, b_prev_pos, dt
+                        );
+                        const double p_hit = std::exp(
+                            -2.0 * std::log(barrier_level / b_prev_pos) * std::log(barrier_level / basket_pos) / v_dt
+                        );
+                        alive_pos *= std::min(1.0, std::max(0.0, 1.0 - p_hit));
+                    }
+                    if (antithetic) {
+                        if (basket_neg >= barrier_level) {
+                            alive_neg = 0.0;
+                        } else if (brownian_bridge && alive_neg > 0.0 && b_prev_neg < barrier_level) {
+                            const double v_dt = basket_step_var_dt(
+                                s_prev_neg.data(), sig_neg.data(), weights, chol_row_major, n_assets, b_prev_neg, dt
+                            );
+                            const double p_hit = std::exp(
+                                -2.0 * std::log(barrier_level / b_prev_neg) * std::log(barrier_level / basket_neg) / v_dt
+                            );
+                            alive_neg *= std::min(1.0, std::max(0.0, 1.0 - p_hit));
+                        }
+                    }
                 } else if (barrier_type == 2) {
-                    if (basket_pos <= barrier_level) ko_pos = true;
-                    if (antithetic && basket_neg <= barrier_level) ko_neg = true;
+                    if (basket_pos <= barrier_level) {
+                        alive_pos = 0.0;
+                    } else if (brownian_bridge && alive_pos > 0.0 && b_prev_pos > barrier_level) {
+                        const double v_dt = basket_step_var_dt(
+                            s_prev_pos.data(), sig_pos.data(), weights, chol_row_major, n_assets, b_prev_pos, dt
+                        );
+                        const double p_hit = std::exp(
+                            -2.0 * std::log(b_prev_pos / barrier_level) * std::log(basket_pos / barrier_level) / v_dt
+                        );
+                        alive_pos *= std::min(1.0, std::max(0.0, 1.0 - p_hit));
+                    }
+                    if (antithetic) {
+                        if (basket_neg <= barrier_level) {
+                            alive_neg = 0.0;
+                        } else if (brownian_bridge && alive_neg > 0.0 && b_prev_neg > barrier_level) {
+                            const double v_dt = basket_step_var_dt(
+                                s_prev_neg.data(), sig_neg.data(), weights, chol_row_major, n_assets, b_prev_neg, dt
+                            );
+                            const double p_hit = std::exp(
+                                -2.0 * std::log(b_prev_neg / barrier_level) * std::log(basket_neg / barrier_level) / v_dt
+                            );
+                            alive_neg *= std::min(1.0, std::max(0.0, 1.0 - p_hit));
+                        }
+                    }
                 }
+                b_prev_pos = basket_pos;
+                b_prev_neg = basket_neg;
             }
 
-            double b_pos = 0.0;
-            for (int a = 0; a < n_assets; ++a) b_pos += s_pos[a] * weights[a];
-            double pay_pos = 0.0;
-            if (!ko_pos) {
-                pay_pos = is_call ? std::max(b_pos - strike, 0.0) : std::max(strike - b_pos, 0.0);
-                pay_pos *= disc;
-            } else {
-                ko_count += 1;
-            }
+            const double intrinsic_pos = is_call ? std::max(b_prev_pos - strike, 0.0) : std::max(strike - b_prev_pos, 0.0);
+            const double pay_pos = disc * alive_pos * intrinsic_pos;
+            sum_ko_prob += (1.0 - alive_pos);
 
             if (antithetic) {
-                double b_neg = 0.0;
-                for (int a = 0; a < n_assets; ++a) b_neg += s_neg[a] * weights[a];
-                double pay_neg = 0.0;
-                if (!ko_neg) {
-                    pay_neg = is_call ? std::max(b_neg - strike, 0.0) : std::max(strike - b_neg, 0.0);
-                    pay_neg *= disc;
-                } else {
-                    ko_count += 1;
-                }
+                const double intrinsic_neg = is_call ? std::max(b_prev_neg - strike, 0.0) : std::max(strike - b_prev_neg, 0.0);
+                const double pay_neg = disc * alive_neg * intrinsic_neg;
+                sum_ko_prob += (1.0 - alive_neg);
                 const double paired = 0.5 * (pay_pos + pay_neg);
                 sum_payoff += paired;
                 sum_payoff_sq += paired * paired;
@@ -259,7 +326,7 @@ inline MCOutput price_basket_barrier_cpp_core(
     return MCOutput{
         mean,
         se,
-        static_cast<double>(ko_count) / static_cast<double>(actual_paths),
+        sum_ko_prob / static_cast<double>(actual_paths),
         actual_paths,
     };
 }

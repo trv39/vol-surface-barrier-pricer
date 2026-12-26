@@ -63,6 +63,7 @@ def price_basket_barrier_cpp(
     n_steps: int = 64,
     antithetic: bool = True,
     seed: int = 42,
+    brownian_bridge: bool = False,
 ) -> MCResult:
     """Price a multi-asset knock-out basket option using the compiled C++17 OpenMP backend."""
     if not CPP_AVAILABLE or _mc_cpp is None:
@@ -100,6 +101,7 @@ def price_basket_barrier_cpp(
         int(n_steps),
         bool(antithetic),
         int(seed),
+        bool(brownian_bridge),
     )
 
     runtime_sec = time.perf_counter() - t0

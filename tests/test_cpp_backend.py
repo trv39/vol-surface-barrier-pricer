@@ -9,7 +9,8 @@ from vol_pricer.monte_carlo import BasketBarrierSpec, price_basket_barrier_mc
 
 
 @pytest.mark.skipif(not CPP_AVAILABLE, reason="Optional C++ backend not compiled.")
-def test_cpp_matches_numpy_basket_barrier_and_is_faster():
+@pytest.mark.parametrize("brownian_bridge", [False, True])
+def test_cpp_matches_numpy_basket_barrier_and_is_faster(brownian_bridge):
     spot = 450.0
     strikes = np.linspace(spot * 0.85, spot * 1.15, 13)
     maturities = np.array([21, 42, 63, 126, 252], dtype=float) / 252.0
@@ -34,10 +35,23 @@ def test_cpp_matches_numpy_basket_barrier_and_is_faster():
     )
 
     res_py = price_basket_barrier_mc(
-        spec, [lv, lv, lv], n_paths=50_000, n_steps=64, antithetic=True, seed=42, track_correlation=False
+        spec,
+        [lv, lv, lv],
+        n_paths=50_000,
+        n_steps=64,
+        antithetic=True,
+        seed=42,
+        track_correlation=False,
+        brownian_bridge=brownian_bridge,
     )
     res_cpp = price_basket_barrier_cpp(
-        spec, [lv, lv, lv], n_paths=50_000, n_steps=64, antithetic=True, seed=42
+        spec,
+        [lv, lv, lv],
+        n_paths=50_000,
+        n_steps=64,
+        antithetic=True,
+        seed=42,
+        brownian_bridge=brownian_bridge,
     )
 
     combined_se = float(np.hypot(res_py.std_error, res_cpp.std_error))

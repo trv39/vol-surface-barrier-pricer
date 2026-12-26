@@ -1,7 +1,8 @@
-"""Black-Scholes pricing, analytical Greeks, and implied volatility inversion."""
+"""Black-Scholes pricing, analytical Greeks, barrier pricing, and implied volatility inversion."""
 
 from __future__ import annotations
 
+import math
 import numpy as np
 from scipy.optimize import brentq
 from scipy.stats import norm
@@ -147,10 +148,7 @@ def implied_volatility(
     vol_upper: float = 5.0,
     tol: float = 1e-10,
 ) -> float:
-    """Invert Black-Scholes price for implied volatility using Brent's method.
-
-    Returns np.nan if inputs are invalid or market_price violates static no-arbitrage bounds.
-    """
+    """Invert Black-Scholes price for implied volatility using Brent's method."""
     opt = _validate_option_type(option_type)
     if (
         not np.isfinite(market_price)
@@ -228,3 +226,58 @@ def implied_volatility_array(
             tol=tol,
         )
     return out
+
+
+def bs_up_and_out_call(
+    spot: float,
+    strike: float,
+    barrier: float,
+    time_to_expiry: float,
+    rate: float,
+    sigma: float,
+    dividend_yield: float = 0.0,
+) -> float:
+    """Analytical continuous-monitoring European up-and-out call price (Reiner-Rubinstein)."""
+    if spot <= 0.0 or strike <= 0.0 or barrier <= 0.0:
+        raise ValueError("spot, strike, and barrier must be strictly positive.")
+    if time_to_expiry < 0.0 or sigma < 0.0:
+        raise ValueError("time_to_expiry and sigma must be non-negative.")
+    if spot >= barrier or barrier <= strike:
+        return 0.0
+    if time_to_expiry == 0.0 or sigma == 0.0:
+        fwd_end = spot * math.exp((rate - dividend_yield) * time_to_expiry)
+        if fwd_end >= barrier:
+            return 0.0
+        return max(
+            spot * math.exp(-dividend_yield * time_to_expiry)
+            - strike * math.exp(-rate * time_to_expiry),
+            0.0,
+        )
+
+    sqrt_t = math.sqrt(time_to_expiry)
+    vol_sq = sigma * sigma
+    b = rate - dividend_yield
+    lam = (b + 0.5 * vol_sq) / vol_sq
+    sig_st = sigma * sqrt_t
+
+    x1 = math.log(spot / strike) / sig_st + lam * sig_st
+    x2 = math.log(spot / barrier) / sig_st + lam * sig_st
+    y1 = math.log((barrier * barrier) / (spot * strike)) / sig_st + lam * sig_st
+    y2 = math.log(barrier / spot) / sig_st + lam * sig_st
+
+    hs = barrier / spot
+    p_s = hs ** (2.0 * lam)
+    p_k = hs ** (2.0 * lam - 2.0)
+
+    disc_s = spot * math.exp(-dividend_yield * time_to_expiry)
+    disc_k = strike * math.exp(-rate * time_to_expiry)
+
+    term1 = (
+        disc_s * (norm.cdf(x1) - norm.cdf(x2))
+        - disc_k * (norm.cdf(x1 - sig_st) - norm.cdf(x2 - sig_st))
+    )
+    term_reflected = (
+        disc_s * p_s * (norm.cdf(-y2) - norm.cdf(-y1))
+        - disc_k * p_k * (norm.cdf(-y2 + sig_st) - norm.cdf(-y1 + sig_st))
+    )
+    return float(max(0.0, term1 - term_reflected))

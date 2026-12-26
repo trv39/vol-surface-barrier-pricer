@@ -26,7 +26,8 @@ py::dict price_basket_barrier_cpp(
     int n_paths,
     int n_steps,
     bool antithetic,
-    uint64_t seed
+    uint64_t seed,
+    bool brownian_bridge = false
 ) {
     auto b_spots = spots.request();
     auto b_weights = weights.request();
@@ -70,7 +71,7 @@ py::dict price_basket_barrier_cpp(
             p_spots, p_weights, p_divs, p_chol, p_strikes, p_mats, p_lv,
             n_assets, n_mats, n_strikes,
             strike, maturity, rate, is_call, barrier_type, barrier_level,
-            n_paths, n_steps, antithetic, seed
+            n_paths, n_steps, antithetic, seed, brownian_bridge
         );
     }
 
@@ -84,5 +85,26 @@ py::dict price_basket_barrier_cpp(
 
 PYBIND11_MODULE(_mc_cpp, m) {
     m.doc() = "C++17 OpenMP Monte Carlo barrier option pricer";
-    m.def("price_basket_barrier_cpp", &price_basket_barrier_cpp);
+    m.def(
+        "price_basket_barrier_cpp",
+        &price_basket_barrier_cpp,
+        py::arg("spots"),
+        py::arg("weights"),
+        py::arg("div_yields"),
+        py::arg("chol"),
+        py::arg("strikes"),
+        py::arg("maturities"),
+        py::arg("local_vol_grids"),
+        py::arg("strike"),
+        py::arg("maturity"),
+        py::arg("rate"),
+        py::arg("is_call"),
+        py::arg("barrier_type"),
+        py::arg("barrier_level"),
+        py::arg("n_paths"),
+        py::arg("n_steps"),
+        py::arg("antithetic"),
+        py::arg("seed"),
+        py::arg("brownian_bridge") = false
+    );
 }
